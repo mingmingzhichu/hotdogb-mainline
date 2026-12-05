@@ -178,12 +178,6 @@ EOF
       -e 's|^([a-z_0-9]+)=\$\{bindir\}/|\1=/usr/bin/|' \
       -e 's|^([a-z_0-9]+)=\$\{libdir\}/glib-2\.0/glib-compile-schemas|\1=/usr/bin/glib-compile-schemas|' \
       {} +
-  # Those redirects are only correct if the tools actually exist on the runner.
-  for t in glib-compile-resources glib-compile-schemas glib-genmarshal \
-           glib-mkenums gdbus-codegen; do
-    command -v "$t" >/dev/null 2>&1 || {
-      echo "host build tool $t is missing (libglib2.0-dev)"; exit 1; }
-  done
   echo "arm64 sysroot ready at $SYSROOT"
   if ! sudo apt-get install -y --no-install-recommends --allow-downgrades \
          "${PKGS[@]}"; then
@@ -202,6 +196,18 @@ EOF
         echo "WARNING: could not install $p"
     done
   fi
+  # The .pc rewrite points glib's build-time tools at /usr/bin; that is only
+  # correct if the native glib really is installed, which happens just above.
+  # Checking any earlier tests a system state that does not exist yet.
+  # glib-compile-resources itself lives in libglib2.0-dev-bin, which
+  # libglib2.0-dev pulls in; if the batch was rejected, install it on its own.
+  command -v glib-compile-resources >/dev/null 2>&1 ||
+    sudo apt-get install -y --no-install-recommends libglib2.0-dev-bin || true
+  for t in glib-compile-resources glib-compile-schemas glib-genmarshal \
+           glib-mkenums gdbus-codegen; do
+    command -v "$t" >/dev/null 2>&1 || {
+      echo "host build tool $t is missing (libglib2.0-dev-bin)"; exit 1; }
+  done
   # The cross build needs every one of these .pc files; fail loudly here
   # instead of with a confusing meson error later.  Note the QMI/MBIM modules
   # ship as qmi-glib.pc / mbim-glib.pc -- the package is called
