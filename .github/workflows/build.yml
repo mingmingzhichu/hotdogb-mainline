@@ -6,10 +6,10 @@ on:
       kernel_tarball:
         description: Kernel source archive (.tar.xz or .tar.gz URL)
         required: false
-        default: https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.3.tar.xz
+        default: https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.7.tar.xz
 
 env:
-  KERNEL_TARBALL: ${{ inputs.kernel_tarball || 'https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.3.tar.xz' }}
+  KERNEL_TARBALL: ${{ inputs.kernel_tarball || 'https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.7.tar.xz' }}
   CROSS: aarch64-linux-gnu-
   CMDS: "clk_ignore_unused loglevel=7 panic=0 printk.time=1 ramoops.max_reason=5 log_buf_len=4M"
   PREVIOUS_RELEASE_TAG: ci-latest
@@ -235,7 +235,7 @@ jobs:
           # Everything in the image has to come from this kernel build.  The
           # modules are insmod'd by hotdogb-radio.sh, and a vermagic mismatch
           # means they never load - the image used to ship a "verified" ath10k
-          # set that had been built against 7.0.0, so on 7.3.3 insmod failed
+          # set that had been built against 7.0.0, so on 7.3.7 insmod failed
           # and wlan0 could never appear.
           #
           # modules_install keeps cfg80211 under kernel/net/wireless and

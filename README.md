@@ -47,7 +47,7 @@ boot/       32 字节空 DTBO（跑主线前必须刷，见"启动前"）
 | 0017 | `drm/panel: sofef03f: take the LCDB bias rails` | 面板驱动真正去开 `lab`/`ibb`，不再依赖启动器 |
 | 0018 | `arm64: dts: qcom: sm8150-oneplus-hotdogb: add the LCDB bias rails` | PM8150L 节点加 label、接上面板、两路都定 4.6V |
 
-补丁基于上游稳定版 `linux-7.3.3`（kernel.org，`linux-7.3.3.tar.xz`）。
+补丁基于上游稳定版 `linux-7.3.7`（kernel.org，`linux-7.3.7.tar.xz`）。
 
 **没有包含的东西**（故意的）：
 
@@ -130,7 +130,7 @@ fastboot flash boot boot.img         # 内核 + DTB 打包在 boot 里
 
 LCDB 那部分（0015–0018）另外做过的：
 
-- 干净 7.3.3 上按 CI 的方式把 0000–0018 全部 `patch -p1` 打进去，无冲突
+- 干净 7.3.7 上按 CI 的方式把 0000–0020 全部 `patch -p1` 打进去，无冲突
 - `qcom-lcdb-regulator.o`、`panel-samsung-sofef03f.o`、`sm8150-oneplus-hotdogb.dtb` 都编译通过，`Image` 完整链接
 - `checkpatch.pl --strict`：0 error 0 warning（`min_uV` 那条 CamelCase 是字段名，误报）
 - DTB 里 `lcdb@ec00` 有 `lab`/`ibb` 两个子节点，面板节点上 `lab-supply`/`ibb-supply` 指向它们
