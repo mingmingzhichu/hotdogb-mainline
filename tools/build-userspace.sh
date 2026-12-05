@@ -15,6 +15,11 @@ set -euxo pipefail
 CROSS=${CROSS:-aarch64-linux-gnu-}
 WORK=${WORK:-/tmp/hotdogb-userspace}
 OUT=${OUT:-out}
+# The Ubuntu ports archive occasionally publishes only part of a source
+# package's security update; TUNA mirrors the ports tree more completely
+# and far faster, so default to it.  Override with
+# PORTS_MIRROR=http://ports.ubuntu.com/ubuntu-ports to use the official one.
+PORTS_MIRROR=${PORTS_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports}
 # Resolve every path before the first cd/mkdir: the script later does
 # `cd "$WORK"`, and a relative $OUT or $0 would then point inside the build
 # tree instead of the staging tree / the checkout.
@@ -67,13 +72,46 @@ if [ "${INSTALL_DEPS:-1}" = 1 ]; then
     sudo sed -i -E 's/^deb (\[[^]]*\] )?/deb [arch=amd64] /' /etc/apt/sources.list
   fi
   cat <<EOF | sudo tee /etc/apt/sources.list.d/arm64-ports.list
-deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports $PORTS_SUITE main universe
-deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports $PORTS_SUITE-updates main universe
-deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports $PORTS_SUITE-security main universe
+deb [arch=arm64] $PORTS_MIRROR $PORTS_SUITE main universe
+deb [arch=arm64] $PORTS_MIRROR $PORTS_SUITE-updates main universe
+deb [arch=arm64] $PORTS_MIRROR $PORTS_SUITE-security main universe
 EOF
   sudo dpkg --add-architecture arm64
-  sudo apt-get update
-  sudo apt-get install -y --no-install-recommends "${PKGS[@]}"
+  sudo apt-get update || {
+    echo "apt update failed against $PORTS_MIRROR, retrying with ports.ubuntu.com"
+    sudo sed -i "s|$PORTS_MIRROR|http://ports.ubuntu.com/ubuntu-ports|" \
+      /etc/apt/sources.list.d/arm64-ports.list
+    sudo apt-get update
+  }
+  # libglib2.0-dev:arm64 carries exact-version dependencies on
+  # libglib2.0-dev-bin:arm64 and libglib2.0-dev-bin-linux:arm64.  When the
+  # archive publishes a glib security update for only part of the source
+  # package, the -dev package demands a -bin version that simply is not
+  # published for arm64 yet and the whole install aborts with "held broken
+  # packages".  Let apt choose a consistent (possibly older) set first, and
+  # if that is still not enough, pin the glib development packages to the
+  # -bin version the mirror actually carries.
+  install_pkgs() {
+    if sudo apt-get install -y --no-install-recommends --allow-downgrades "$@"; then
+      return 0
+    fi
+    local ver pin=()
+    ver=$(apt-cache policy libglib2.0-dev-bin:arm64 2>/dev/null |
+          awk '/Candidate:/ {print $2}')
+    if [ -n "$ver" ] && [ "$ver" != "(none)" ]; then
+      echo "aligning the glib development packages on $ver"
+      pin=("libglib2.0-dev:arm64=$ver")
+      for p in libglib2.0-dev-bin libglib2.0-dev-bin-linux; do
+        if apt-cache show "$p:arm64" 2>/dev/null | grep -qx "Version: $ver"; then
+          pin+=("$p:arm64=$ver")
+        fi
+      done
+      sudo apt-get install -y --no-install-recommends --allow-downgrades \
+        "${pin[@]}" || true
+    fi
+    sudo apt-get install -y --no-install-recommends --allow-downgrades "$@"
+  }
+  install_pkgs "${PKGS[@]}"
 
   # iio-sensor-proxy's meson asks for dependency('udev').  That .pc file is
   # shipped by the udev package in the arch-independent /usr/share/pkgconfig,
