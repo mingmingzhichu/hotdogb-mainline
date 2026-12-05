@@ -83,35 +83,35 @@ EOF
       /etc/apt/sources.list.d/arm64-ports.list
     sudo apt-get update
   }
-  # libglib2.0-dev:arm64 carries exact-version dependencies on
-  # libglib2.0-dev-bin:arm64 and libglib2.0-dev-bin-linux:arm64.  When the
-  # archive publishes a glib security update for only part of the source
-  # package, the -dev package demands a -bin version that simply is not
-  # published for arm64 yet and the whole install aborts with "held broken
-  # packages".  Let apt choose a consistent (possibly older) set first, and
-  # if that is still not enough, pin the glib development packages to the
-  # -bin version the mirror actually carries.
-  install_pkgs() {
-    if sudo apt-get install -y --no-install-recommends --allow-downgrades "$@"; then
-      return 0
-    fi
-    local ver pin=()
-    ver=$(apt-cache policy libglib2.0-dev-bin:arm64 2>/dev/null |
-          awk '/Candidate:/ {print $2}')
-    if [ -n "$ver" ] && [ "$ver" != "(none)" ]; then
-      echo "aligning the glib development packages on $ver"
-      pin=("libglib2.0-dev:arm64=$ver")
-      for p in libglib2.0-dev-bin libglib2.0-dev-bin-linux; do
-        if apt-cache show "$p:arm64" 2>/dev/null | grep -qx "Version: $ver"; then
-          pin+=("$p:arm64=$ver")
-        fi
-      done
-      sudo apt-get install -y --no-install-recommends --allow-downgrades \
-        "${pin[@]}" || true
-    fi
-    sudo apt-get install -y --no-install-recommends --allow-downgrades "$@"
-  }
-  install_pkgs "${PKGS[@]}"
+  # libglib2.0-dev:arm64 has an exact-version dependency on
+  # libglib2.0-dev-bin-linux:arm64, a package Ubuntu builds only for the
+  # primary architectures - it does not exist in the arm64 ports archive at
+  # all (checked: noble, noble-updates and noble-security all lack it), so no
+  # arm64 mirror can ever satisfy that dependency and apt rejects the whole
+  # install with "held broken packages".  The package only carries host-side
+  # helpers; register an empty stub at the version apt is looking for so the
+  # real libglib2.0-dev:arm64 (headers, .pc files, linker symlinks) installs.
+  glib_ver=$(apt-cache policy libglib2.0-dev-bin:arm64 2>/dev/null |
+             awk '/Candidate:/ {print $2}')
+  if [ -n "$glib_ver" ] && [ "$glib_ver" != "(none)" ]; then
+    stub=$(mktemp -d)
+    mkdir -p "$stub/DEBIAN"
+    cat > "$stub/DEBIAN/control" <<CTL
+Package: libglib2.0-dev-bin-linux
+Version: $glib_ver
+Architecture: arm64
+Maintainer: hotdogb build <ci@localhost>
+Description: empty stub for the arm64 package Ubuntu never builds
+ The arm64 ports archive has no libglib2.0-dev-bin-linux, but
+ libglib2.0-dev:arm64 depends on it exactly.  This empty stub satisfies
+ apt so the real development package can be installed.
+CTL
+    dpkg-deb -b "$stub" /tmp/libglib2.0-dev-bin-linux-stub.deb >/dev/null
+    sudo dpkg -i /tmp/libglib2.0-dev-bin-linux-stub.deb
+    rm -rf "$stub"
+  fi
+  sudo apt-get install -y --no-install-recommends --allow-downgrades \
+    "${PKGS[@]}"
 
   # iio-sensor-proxy's meson asks for dependency('udev').  That .pc file is
   # shipped by the udev package in the arch-independent /usr/share/pkgconfig,
