@@ -116,14 +116,57 @@ EOF
   # pull the packages straight from the archive and unpack them.
   sudo apt-get install -y --no-install-recommends \
     libc6:arm64 libffi8:arm64 libpcre2-8-0:arm64 zlib1g:arm64 \
-    libmount1:arm64 libselinux1:arm64
+    libmount1:arm64 libblkid1:arm64 libselinux1:arm64
+
+  # Build a dependency-only placeholder.  dpkg has no cross-architecture
+  # resolution, so an arm64 -dev package whose Depends: pulls in an arm64
+  # python3 / pkgconf that cannot exist on an amd64 host leaves the dpkg
+  # database half-configured -- and apt then refuses *every* later install
+  # with "unmet dependencies", including git and patch.  A stub with no files
+  # satisfies the graph without shadowing the host's own tools.
+  mkstub() {
+    _n=$1; _v=$2; _ma=$3
+    _d=/tmp/stub-$_n
+    rm -rf "$_d"; mkdir -p "$_d/DEBIAN"
+    {
+      echo "Package: $_n"
+      echo "Version: $_v"
+      echo "Architecture: arm64"
+      if [ -n "$_ma" ]; then echo "Multi-Arch: $_ma"; fi
+      echo "Maintainer: ci <ci@invalid>"
+      echo "Section: misc"
+      echo "Priority: optional"
+      echo "Description: dependency stub for the arm64 cross build"
+      echo " Carries no files; it only keeps dpkg's dependency graph consistent."
+    } > "$_d/DEBIAN/control"
+    sudo dpkg-deb -b "$_d" "/tmp/stub-$_n.deb" >/dev/null
+    sudo dpkg -i --force-depends "/tmp/stub-$_n.deb" >/dev/null
+    rm -rf "$_d" "/tmp/stub-$_n.deb"
+  }
+
+  # The real libglib2.0-dev-bin is Multi-Arch: foreign, so installing its
+  # arm64 copy would replace /usr/bin/glib-compile-schemas on the host with an
+  # arm64 binary and break meson.  It is needed only as a version constraint,
+  # hence the stub.
+  sudo dpkg --remove --force-depends libglib2.0-dev-bin:arm64 >/dev/null 2>&1 || true
   (
     cd /tmp
-    rm -f ./*glib2.0*.deb
+    rm -f ./*glib2.0*.deb ./*-dev_*arm64.deb ./*girepository*.deb
     apt-get download \
-      libglib2.0-0t64:arm64 libglib2.0-dev-bin:arm64 libglib2.0-dev:arm64
-    sudo dpkg -i --force-depends ./*glib2.0*.deb
-    rm -f ./*glib2.0*.deb
+      libglib2.0-0t64:arm64 libglib2.0-dev:arm64 \
+      libffi-dev:arm64 libmount-dev:arm64 libblkid-dev:arm64 libpcre2-dev:arm64 \
+      libselinux1-dev:arm64 zlib1g-dev:arm64 libgirepository-2.0-0:arm64
+    sudo dpkg -i --force-depends --force-overwrite ./*.deb
+    GLIB_VER=$(dpkg-deb -f ./libglib2.0-dev_*_arm64.deb Version)
+    echo "glib arm64 version: $GLIB_VER"
+    rm -f ./*.deb
+    mkstub libglib2.0-dev-bin "$GLIB_VER" foreign
+    mkstub pkgconf 1.8.1-2ubuntu0.1 ""
+    mkstub python3 3.12.3-0ubuntu2 ""
+    # libglib2.0-dev was unpacked before its stubbed dependencies existed, so
+    # it is still marked half-configured; this turns it into a clean install
+    # and keeps apt's resolver happy for the bulk install below.
+    sudo dpkg --configure -a >/dev/null 2>&1 || true
   )
   if ! sudo apt-get install -y --no-install-recommends --allow-downgrades \
          "${PKGS[@]}"; then
