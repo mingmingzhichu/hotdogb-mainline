@@ -171,14 +171,23 @@ EOF
   # libqmi-glib-dev but the pkg-config module is not.
   SYSPC="$SYSROOT/usr/lib/aarch64-linux-gnu/pkgconfig"
   SYSPC_SHARE="$SYSROOT/usr/share/pkgconfig"
+  # Verify with pkg-config rather than by looking for the .pc file: a .pc can
+  # exist and still be unusable when its Requires: chain is broken, and meson
+  # reports exactly that as "Dependency not found, tried pkgconfig".
+  PKG_CONFIG_LIBDIR="$SYSPC:$SYSPC_SHARE" pkg-config --exists gio-unix-2.0 || {
+    echo "gio-unix-2.0 is not usable from the sysroot"; exit 1; }
   for pc in glib-2.0 gudev-1.0 libudev libsystemd polkit-gobject-1 \
             qmi-glib mbim-glib libprotobuf-c; do
-    if [ ! -f "$SYSPC/$pc.pc" ] && [ ! -f "$SYSPC_SHARE/$pc.pc" ]; then
-      echo "missing arm64 $pc.pc in the sysroot"
-      echo "--- .pc files that are present ---"
-      find "$SYSROOT" -name '*.pc' | sed "s|$SYSROOT||" | sort | head -40
+    if ! err=$(PKG_CONFIG_LIBDIR="$SYSPC:$SYSPC_SHARE" \
+                 pkg-config --exists "$pc" 2>&1); then
+      echo "pkg-config cannot use $pc:"
+      echo "  ${err:-no diagnostic}"
+      echo "--- .pc files present in the sysroot ---"
+      find "$SYSROOT" -name '*.pc' | sed "s|$SYSROOT||" | sort
       exit 1
     fi
+    echo "  $pc ok ($(PKG_CONFIG_LIBDIR="$SYSPC:$SYSPC_SHARE" \
+                        pkg-config --modversion "$pc"))"
   done
 
   # iio-sensor-proxy's meson asks for dependency('udev').  That .pc ships in
