@@ -141,17 +141,40 @@ EOF
       libqrtr-glib-dev:arm64 libmbim-glib-dev:arm64 \
       libprotobuf-c-dev:arm64 liblzma-dev:arm64
     # A -dev package carries only the headers and an unversioned .so symlink;
-    # the shared object it points at belongs to the matching runtime package.
-    # Without those the linker dies with "cannot find -lqrtr-glib" even though
-    # pkg-config finds the .pc file just fine.  Tolerate a missing name: the
-    # ones that matter are checked for real by the link below.
-    for rt in libglib2.0-0t64 libgio-2.0-0t64 libqrtr-glib0 libqmi-glib5 \
+    # the shared object it points at belongs to the matching runtime package,
+    # and *that* one has dependencies of its own -- libsystemd.so.0 pulls in
+    # libcap2, libgcrypt20, liblz4-1 and libzstd1, none of which any .pc file
+    # mentions.  A hand-written list always stops one layer short, and the gap
+    # only shows up much later as a pile of undefined references at link time.
+    # Walk the Depends closure instead, for a few rounds.
+    _rt_seen=" "
+    _rt_want="libglib2.0-0t64 libgio-2.0-0t64 libqrtr-glib0 libqmi-glib5 \
               libmbim-glib4 libprotobuf-c1 libgudev-1.0-0 \
               libpolkit-gobject-1-0 libselinux1 libsepol2 libpcre2-8-0 \
               libffi8 libmount1 libblkid1 zlib1g liblzma5 libsystemd0 \
-              libudev1; do
-      apt-get download "$rt:arm64" >/dev/null 2>&1 ||
-        echo "note: no arm64 runtime package $rt (not needed)"
+              libudev1"
+    for _rt_round in 1 2 3 4; do
+      _rt_next=""
+      for rt in $_rt_want; do
+        case "$_rt_seen" in *" $rt "*) continue ;; esac
+        _rt_seen="$_rt_seen$rt "
+        apt-get download "$rt:arm64" >/dev/null 2>&1 || continue
+        # Everything the runtime package itself needs, minus version
+        # constraints and alternatives.  Base libraries are skipped: the
+        # cross toolchain already provides libc, and dropping an arm64 libc
+        # into the sysroot would shadow it.
+        for _d in $(dpkg-deb -f "./${rt}_"*.deb Depends 2>/dev/null |
+                      sed -e 's/([^)]*)//g' -e 's/|/ /g' -e 's/,/ /g'); do
+          case "$_d" in
+            libc6*|libc-dev*|libgcc*|gcc-*-base|base-files|linux-libc-dev|\
+            libstdc++*|dpkg*|debconf*) continue ;;
+          esac
+          _rt_next="$_rt_next $_d"
+        done
+      done
+      _rt_want="$_rt_next"
+      [ -n "$_rt_want" ] || break
+      echo "runtime closure round $_rt_round:$(echo $_rt_want | wc -w) more"
     done
     set -- ./*_arm64.deb
     [ -e "$1" ] || { echo "no arm64 .deb files were downloaded" >&2; exit 1; }
