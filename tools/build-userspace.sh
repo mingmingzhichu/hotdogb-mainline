@@ -125,7 +125,7 @@ EOF
   # with "unmet dependencies", including git and patch.  A stub with no files
   # satisfies the graph without shadowing the host's own tools.
   mkstub() {
-    _n=$1; _v=$2; _ma=$3; _pv=$4
+    _n=$1; _v=$2; _ma=${3:-}; _pv=${4:-}
     _d=/tmp/stub-$_n
     rm -rf "$_d"; mkdir -p "$_d/DEBIAN"
     {
