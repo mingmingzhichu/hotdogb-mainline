@@ -22,6 +22,9 @@ OUT=${OUT:-out}
 # archive and let local builds override it.
 #   PORTS_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports
 PORTS_MIRROR=${PORTS_MIRROR:-http://ports.ubuntu.com/ubuntu-ports}
+# Where the arm64 development packages are unpacked.  They are never installed
+# into dpkg: see the note at the install step for why.
+SYSROOT=${SYSROOT:-/opt/hotdogb-a64}
 # Resolve every path before the first cd/mkdir: the script later does
 # `cd "$WORK"`, and a relative $OUT or $0 would then point inside the build
 # tree instead of the staging tree / the checkout.
@@ -34,17 +37,10 @@ mkdir -p "$WORK" "$OUT"/{sbin,lib,bin,units,include}
 
 PKGS=(
   build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
-  libc6-dev-arm64-cross liblzma-dev:arm64
-  # iio-sensor-proxy needs libudev itself in addition to libgudev, plus the
-  # systemd and polkit .pc files (dependency('systemd'), dependency(
-  # 'polkit-gobject-1')), all of which are hard requirements in its meson.build.
-  # libglib2.0-dev:arm64 is absent on purpose: it is installed further down
-  # with dpkg because apt cannot resolve its Multi-Arch: foreign dependency.
-  libgudev-1.0-dev:arm64 libudev-dev:arm64
-  libsystemd-dev:arm64 libpolkit-gobject-1-dev:arm64
-  # qmi-glib.pc Requires: mbim-glib, so libqmi is not enough on its own.
-  libqmi-glib-dev:arm64 libmbim-glib-dev:arm64
-  libprotobuf-c-dev:arm64
+  libc6-dev-arm64-cross
+  # No :arm64 packages here.  They cannot be installed on an amd64 host, and
+  # attempting to satisfy them with stubs breaks the host's own libc6-dev /
+  # python3 -- see the sysroot unpacking below.
   # protoc-c is a native tool but libssc regenerates its protobuf sources.
   # protobuf-c-compiler is installed separately with dpkg below: its noble
   # package depends on the pre-t64 libprotobuf32/libprotoc32 names, which
@@ -119,77 +115,38 @@ EOF
   # protoc-c must actually run for libssc's protobuf regeneration.
   protoc-c --version
 
-  # The arm64 development chain is installed with dpkg for the same reason:
-  # apt's resolver refuses to build it here (libglib2.0-dev-bin:arm64 is
-  # Multi-Arch: foreign and its exact-version dependency on the -dev package
-  # ends in "held broken packages"), while every version involved is in fact
-  # published for arm64.  dpkg does no cross-architecture resolution, so
-  # pull the packages straight from the archive and unpack them.
-  sudo apt-get install -y --no-install-recommends \
-    libc6:arm64 libffi8:arm64 libpcre2-8-0:arm64 zlib1g:arm64 \
-    libmount1:arm64 libblkid1:arm64 libselinux1:arm64
-
-  # Build a dependency-only placeholder.  dpkg has no cross-architecture
-  # resolution, so an arm64 -dev package whose Depends: pulls in an arm64
-  # python3 / pkgconf that cannot exist on an amd64 host leaves the dpkg
-  # database half-configured -- and apt then refuses *every* later install
-  # with "unmet dependencies", including git and patch.  A stub with no files
-  # satisfies the graph without shadowing the host's own tools.
-  mkstub() {
-    _n=$1; _v=$2; _ma=${3:-}; _pv=${4:-}
-    _d=/tmp/stub-$_n
-    rm -rf "$_d"; mkdir -p "$_d/DEBIAN"
-    {
-      echo "Package: $_n"
-      echo "Version: $_v"
-      echo "Architecture: arm64"
-      if [ -n "$_ma" ]; then echo "Multi-Arch: $_ma"; fi
-      if [ -n "$_pv" ]; then echo "Provides: $_pv"; fi
-      echo "Maintainer: ci <ci@invalid>"
-      echo "Section: misc"
-      echo "Priority: optional"
-      echo "Description: dependency stub for the arm64 cross build"
-      echo " Carries no files; it only keeps dpkg's dependency graph consistent."
-    } > "$_d/DEBIAN/control"
-    sudo dpkg-deb -b "$_d" "/tmp/stub-$_n.deb" >/dev/null
-    sudo dpkg -i --force-depends "/tmp/stub-$_n.deb" >/dev/null
-    # dpkg-deb ran as root, so the artefact belongs to root: /tmp is sticky,
-    # an unprivileged rm cannot unlink it.
-    sudo rm -rf "$_d" "/tmp/stub-$_n.deb"
-  }
-
-  # The real libglib2.0-dev-bin is Multi-Arch: foreign, so installing its
-  # arm64 copy would replace /usr/bin/glib-compile-schemas on the host with an
-  # arm64 binary and break meson.  It is needed only as a version constraint,
-  # hence the stub.
-  sudo dpkg --remove --force-depends libglib2.0-dev-bin:arm64 >/dev/null 2>&1 || true
-
-  # Every arm64 -dev package pulls in libc6-dev:arm64, and installing that for
-  # real would drop a second set of glibc headers over /usr/include and fight
-  # the host's own libc6-dev.  The cross toolchain already ships libc for
-  # aarch64 (libc6-dev-arm64-cross), so the dependency only has to look
-  # satisfied.
-  mkstub libc6-dev "$(dpkg-query -W -f='${Version}' libc6:arm64)" "" "libc-dev"
-
+  # The arm64 development chain cannot be installed here at all.  Every one of
+  # these packages Depends: libc6-dev:arm64 / python3 / pkgconf, none of which
+  # can exist on an amd64 host; faking them with stubs makes apt believe the
+  # *host's* libc6-dev and python3 have gone missing, which then takes down
+  # build-essential, clang and every other native package.  Unpack the .debs
+  # into a private sysroot instead and leave dpkg's database alone.
+  sudo rm -rf "$SYSROOT"
+  sudo mkdir -p "$SYSROOT"
   (
     cd /tmp
-    rm -f ./*glib2.0*.deb ./*-dev_*arm64.deb ./*girepository*.deb
+    rm -f ./*_arm64.deb
     apt-get download \
-      libglib2.0-0t64:arm64 libglib2.0-dev:arm64 \
-      libffi-dev:arm64 libmount-dev:arm64 libblkid-dev:arm64 libpcre2-dev:arm64 \
-      libselinux1-dev:arm64 zlib1g-dev:arm64 libgirepository-2.0-0:arm64
-    sudo dpkg -i --force-depends --force-overwrite ./*.deb
-    GLIB_VER=$(dpkg-deb -f ./libglib2.0-dev_*_arm64.deb Version)
-    echo "glib arm64 version: $GLIB_VER"
-    rm -f ./*.deb
-    mkstub libglib2.0-dev-bin "$GLIB_VER" foreign
-    mkstub pkgconf 1.8.1-2ubuntu0.1 ""
-    mkstub python3 3.12.3-0ubuntu2 ""
-    # libglib2.0-dev was unpacked before its stubbed dependencies existed, so
-    # it is still marked half-configured; this turns it into a clean install
-    # and keeps apt's resolver happy for the bulk install below.
-    sudo dpkg --configure -a >/dev/null 2>&1 || true
+      libglib2.0-dev:arm64 libglib2.0-0t64:arm64 libffi-dev:arm64 \
+      libmount-dev:arm64 libblkid-dev:arm64 libpcre2-dev:arm64 \
+      libselinux1-dev:arm64 zlib1g-dev:arm64 libgirepository-2.0-0:arm64 \
+      libgudev-1.0-dev:arm64 libudev-dev:arm64 libsystemd-dev:arm64 \
+      libpolkit-gobject-1-dev:arm64 libqmi-glib-dev:arm64 \
+      libmbim-glib-dev:arm64 libprotobuf-c-dev:arm64 liblzma-dev:arm64
+    set -- ./*_arm64.deb
+    [ -e "$1" ] || { echo "no arm64 .deb files were downloaded" >&2; exit 1; }
+    for d in "$@"; do
+      sudo dpkg-deb -x "$d" "$SYSROOT"
+    done
+    rm -f ./*_arm64.deb
   )
+  # Point each .pc at the sysroot so pkg-config emits absolute paths inside it;
+  # the host's /usr is never written to.
+  sudo find "$SYSROOT" -name '*.pc' -exec sed -i \
+      -e "s|^prefix=/usr|prefix=$SYSROOT/usr|" \
+      -e "s|^libdir=/usr|libdir=$SYSROOT/usr|" \
+      -e "s|^includedir=/usr|includedir=$SYSROOT/usr|" {} +
+  echo "arm64 sysroot ready at $SYSROOT"
   if ! sudo apt-get install -y --no-install-recommends --allow-downgrades \
          "${PKGS[@]}"; then
     # One unsatisfiable entry makes apt reject the whole transaction, so fall
@@ -209,24 +166,24 @@ EOF
   fi
   # The cross build needs every one of these .pc files; fail loudly here
   # instead of with a confusing meson error later.
+  SYSPC="$SYSROOT/usr/lib/aarch64-linux-gnu/pkgconfig"
   for pc in glib-2.0 gudev-1.0 libudev libsystemd polkit-gobject-1 \
             libqmi-glib libmbim-glib libprotobuf-c; do
-    [ -f "/usr/lib/aarch64-linux-gnu/pkgconfig/$pc.pc" ] || {
-      echo "missing arm64 $pc.pc after the package install"; exit 1; }
+    [ -f "$SYSPC/$pc.pc" ] || {
+      echo "missing arm64 $pc.pc in the sysroot"; exit 1; }
   done
 
-  # iio-sensor-proxy's meson asks for dependency('udev').  That .pc file is
-  # shipped by the udev package in the arch-independent /usr/share/pkgconfig,
-  # where libdir points at the *native* (x86_64) lib directory.  libudev-dev:
-  # arm64 has the correct layout, so expose it under the name meson looks for
-  # (the search path below keeps this copy ahead of /usr/share/pkgconfig).
-  sudo cp /usr/lib/aarch64-linux-gnu/pkgconfig/libudev.pc \
-          /usr/lib/aarch64-linux-gnu/pkgconfig/udev.pc
-  # meson.build also reads udev_dep.get_pkgconfig_variable('udevdir') to place
-  # the rules; that variable only exists in udev.pc, so restore it.
-  echo 'udevdir=/lib/udev' | \
-    sudo tee -a /usr/lib/aarch64-linux-gnu/pkgconfig/udev.pc >/dev/null
+  # iio-sensor-proxy's meson asks for dependency('udev').  That .pc ships in
+  # the arch-independent /usr/share/pkgconfig with a native libdir; libudev-dev
+  # for arm64 has the right layout, so expose it under the name meson knows.
+  sudo cp "$SYSPC/libudev.pc" "$SYSPC/udev.pc"
+  # meson.build also reads udev_dep.get_pkgconfig_variable('udevdir').
+  echo 'udevdir=/lib/udev' | sudo tee -a "$SYSPC/udev.pc" >/dev/null
 fi
+
+# Everything downstream resolves arm64 dependencies out of the private sysroot.
+export SYSROOT
+export PKG_CONFIG_LIBDIR="$SYSROOT/usr/lib/aarch64-linux-gnu/pkgconfig:$SYSROOT/usr/share/pkgconfig"
 
 cd "$WORK"
 # Every dependency is fetched from the network and both hosts used here
@@ -261,10 +218,9 @@ cpu_family = 'aarch64'
 cpu = 'aarch64'
 endian = 'little'
 EOF
-# No [properties] sys_root here: the arm64 -dev packages are installed
-# multiarch-style under the real /usr/include and /usr/lib/aarch64-linux-gnu,
-# so the paths from pkg-config are already correct.  Setting sys_root would
-# make meson prepend it again and gcc would miss glib.h.
+# No [properties] sys_root here: the .pc files inside $SYSROOT already carry
+# absolute paths (their prefix was rewritten), so meson gets the right -I/-L
+# without gcc being told to relocate the whole toolchain sysroot.
 
 # --- qrtr (provides libqrtr.a, needed by all three radio tools) ------------
 gitclone https://github.com/linux-msm/qrtr.git qrtr
@@ -282,8 +238,8 @@ build_static() { # $1=dir  $2=binary  $3=extra CFLAGS  $4=extra LDLIBS
   local d=$1 bin=$2 cflags=$3 ldlibs=$4
   make -C "$d" clean >/dev/null 2>&1 || true
   make -C "$d" CC="${CROSS}gcc" AR="${CROSS}ar" \
-    CFLAGS="-O2 -I$QRTR_INC $cflags" \
-    LDFLAGS="-static -L$QRTR_A_DIR $ldlibs" "$bin"
+    CFLAGS="-O2 -I$QRTR_INC -I$SYSROOT/usr/include $cflags" \
+    LDFLAGS="-static -L$QRTR_A_DIR -L$SYSROOT/usr/lib/aarch64-linux-gnu $ldlibs" "$bin"
   file "$d/$bin" | grep -q 'aarch64'
   install -m 0755 "$d/$bin" "$OUT/sbin/$bin"
 }
@@ -358,7 +314,7 @@ for p in "$REPO"/userspace-patches/libssc/*.patch; do
 done
 # -Dtests=false: the test suite needs a Python installation for the build
 # machine (python3-embed), which a cross build cannot resolve.
-PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig \
+PKG_CONFIG_LIBDIR="$SYSROOT/usr/lib/aarch64-linux-gnu/pkgconfig:$SYSROOT/usr/share/pkgconfig" \
   meson setup libssc-build libssc --cross-file aarch64.ini \
     -Dprefix=/usr -Dlibdir=lib/aarch64-linux-gnu -Dtests=false
 meson compile -C libssc-build
@@ -385,7 +341,7 @@ for p in "$REPO"/userspace-patches/iio-sensor-proxy/0*.patch; do
   patch -d iio-sp -p1 --batch --forward < "$p"
 done
 
-PKG_CONFIG_LIBDIR="$OUT/root/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig" \
+PKG_CONFIG_LIBDIR="$OUT/root/usr/lib/aarch64-linux-gnu/pkgconfig:$SYSROOT/usr/lib/aarch64-linux-gnu/pkgconfig:$SYSROOT/usr/share/pkgconfig" \
   meson setup isp-build iio-sp --cross-file aarch64.ini \
     -Dprefix=/usr -Dssc-support=true
 meson compile -C isp-build
