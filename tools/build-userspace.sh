@@ -415,7 +415,9 @@ done
 
 PKG_CONFIG_LIBDIR="$OUT/root/usr/lib/aarch64-linux-gnu/pkgconfig:$SYSROOT/usr/lib/aarch64-linux-gnu/pkgconfig:$SYSROOT/usr/share/pkgconfig" \
   meson setup isp-build iio-sp --cross-file aarch64.ini \
-    -Dprefix=/usr -Dssc-support=true
+    -Dprefix=/usr -Dssc-support=true \
+    -Dudevrulesdir=/usr/lib/udev/rules.d \
+    -Dsystemdsystemunitdir=/usr/lib/systemd/system
 meson compile -C isp-build
 # The executable lands next to its sources (isp-build/src/), not at the top of
 # the build directory.
