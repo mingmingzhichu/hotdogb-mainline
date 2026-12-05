@@ -36,7 +36,9 @@ PKGS=(
   # iio-sensor-proxy needs libudev itself in addition to libgudev, plus the
   # systemd and polkit .pc files (dependency('systemd'), dependency(
   # 'polkit-gobject-1')), all of which are hard requirements in its meson.build.
-  libglib2.0-dev:arm64 libgudev-1.0-dev:arm64 libudev-dev:arm64
+  # libglib2.0-dev:arm64 is absent on purpose: it is installed further down
+  # with dpkg because apt cannot resolve its Multi-Arch: foreign dependency.
+  libgudev-1.0-dev:arm64 libudev-dev:arm64
   libsystemd-dev:arm64 libpolkit-gobject-1-dev:arm64
   # qmi-glib.pc Requires: mbim-glib, so libqmi is not enough on its own.
   libqmi-glib-dev:arm64 libmbim-glib-dev:arm64
@@ -83,33 +85,24 @@ EOF
       /etc/apt/sources.list.d/arm64-ports.list
     sudo apt-get update
   }
-  # libglib2.0-dev:arm64 has an exact-version dependency on
-  # libglib2.0-dev-bin-linux:arm64, a package Ubuntu builds only for the
-  # primary architectures - it does not exist in the arm64 ports archive at
-  # all (checked: noble, noble-updates and noble-security all lack it), so no
-  # arm64 mirror can ever satisfy that dependency and apt rejects the whole
-  # install with "held broken packages".  The package only carries host-side
-  # helpers; register an empty stub at the version apt is looking for so the
-  # real libglib2.0-dev:arm64 (headers, .pc files, linker symlinks) installs.
-  glib_ver=$(apt-cache policy libglib2.0-dev-bin:arm64 2>/dev/null |
-             awk '/Candidate:/ {print $2}')
-  if [ -n "$glib_ver" ] && [ "$glib_ver" != "(none)" ]; then
-    stub=$(mktemp -d)
-    mkdir -p "$stub/DEBIAN"
-    cat > "$stub/DEBIAN/control" <<CTL
-Package: libglib2.0-dev-bin-linux
-Version: $glib_ver
-Architecture: arm64
-Maintainer: hotdogb build <ci@localhost>
-Description: empty stub for the arm64 package Ubuntu never builds
- The arm64 ports archive has no libglib2.0-dev-bin-linux, but
- libglib2.0-dev:arm64 depends on it exactly.  This empty stub satisfies
- apt so the real development package can be installed.
-CTL
-    dpkg-deb -b "$stub" /tmp/libglib2.0-dev-bin-linux-stub.deb >/dev/null
-    sudo dpkg -i /tmp/libglib2.0-dev-bin-linux-stub.deb
-    rm -rf "$stub"
-  fi
+  # apt cannot install the glib arm64 development chain on this host.  The
+  # chain itself is complete (noble/-updates/-security all publish
+  # libglib2.0-0t64, libglib2.0-dev and libglib2.0-dev-bin for arm64 at the
+  # same version), but libglib2.0-dev-bin is Multi-Arch: foreign and the
+  # resolver keeps rejecting the set with "held broken packages" however the
+  # versions are pinned.  dpkg has no such trouble, so pull the three
+  # packages straight from the archive and install them with dpkg; the rest
+  # of the list then resolves normally because the packages already exist.
+  sudo apt-get install -y --no-install-recommends \
+    libc6:arm64 libffi8:arm64 libpcre2-8-0:arm64 zlib1g:arm64
+  (
+    cd /tmp
+    rm -f ./*glib2.0*.deb
+    apt-get download \
+      libglib2.0-0t64:arm64 libglib2.0-dev-bin:arm64 libglib2.0-dev:arm64
+    sudo dpkg -i --force-depends ./*glib2.0*.deb
+    rm -f ./*glib2.0*.deb
+  )
   sudo apt-get install -y --no-install-recommends --allow-downgrades \
     "${PKGS[@]}"
 
