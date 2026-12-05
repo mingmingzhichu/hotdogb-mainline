@@ -44,7 +44,10 @@ PKGS=(
   libqmi-glib-dev:arm64 libmbim-glib-dev:arm64
   libprotobuf-c-dev:arm64
   # protoc-c is a native tool but libssc regenerates its protobuf sources.
-  protobuf-compiler protobuf-c-compiler
+  # protobuf-c-compiler is installed separately with dpkg below: its noble
+  # package depends on the pre-t64 libprotobuf32/libprotoc32 names, which
+  # makes apt reject the whole install transaction.
+  protobuf-compiler
   meson ninja-build pkg-config
   libqmi-utils curl git patch xz-utils
 )
@@ -85,16 +88,35 @@ EOF
       /etc/apt/sources.list.d/arm64-ports.list
     sudo apt-get update
   }
-  # apt cannot install the glib arm64 development chain on this host.  The
-  # chain itself is complete (noble/-updates/-security all publish
-  # libglib2.0-0t64, libglib2.0-dev and libglib2.0-dev-bin for arm64 at the
-  # same version), but libglib2.0-dev-bin is Multi-Arch: foreign and the
-  # resolver keeps rejecting the set with "held broken packages" however the
-  # versions are pinned.  dpkg has no such trouble, so pull the three
-  # packages straight from the archive and install them with dpkg; the rest
-  # of the list then resolves normally because the packages already exist.
+  # protobuf-c-compiler in noble depends on libprotobuf32/libprotoc32, the
+  # pre-t64 package names; the t64 transition renamed them to
+  # libprotobuf32t64/libprotoc32t64 with the same SONAMEs.  apt cannot build
+  # a plan containing it and rejects the ENTIRE command with "Unmet
+  # dependencies ... not going to be installed", which is what kept taking
+  # every other package down with it.  Install the runtime libraries
+  # normally and unpack the compiler with dpkg instead; the SONAMEs it links
+  # against are present.
   sudo apt-get install -y --no-install-recommends \
-    libc6:arm64 libffi8:arm64 libpcre2-8-0:arm64 zlib1g:arm64
+    libprotobuf32t64 libprotoc32t64
+  (
+    cd /tmp
+    rm -f ./protobuf-c-compiler*.deb
+    apt-get download protobuf-c-compiler
+    sudo dpkg -i --force-depends ./protobuf-c-compiler*.deb
+    rm -f ./protobuf-c-compiler*.deb
+  )
+  # protoc-c must actually run for libssc's protobuf regeneration.
+  protoc-c --version
+
+  # The arm64 development chain is installed with dpkg for the same reason:
+  # apt's resolver refuses to build it here (libglib2.0-dev-bin:arm64 is
+  # Multi-Arch: foreign and its exact-version dependency on the -dev package
+  # ends in "held broken packages"), while every version involved is in fact
+  # published for arm64.  dpkg does no cross-architecture resolution, so
+  # pull the packages straight from the archive and unpack them.
+  sudo apt-get install -y --no-install-recommends \
+    libc6:arm64 libffi8:arm64 libpcre2-8-0:arm64 zlib1g:arm64 \
+    libmount1:arm64 libselinux1:arm64
   (
     cd /tmp
     rm -f ./*glib2.0*.deb
@@ -103,8 +125,24 @@ EOF
     sudo dpkg -i --force-depends ./*glib2.0*.deb
     rm -f ./*glib2.0*.deb
   )
-  sudo apt-get install -y --no-install-recommends --allow-downgrades \
-    "${PKGS[@]}"
+  if ! sudo apt-get install -y --no-install-recommends --allow-downgrades \
+         "${PKGS[@]}"; then
+    # One unsatisfiable entry makes apt reject the whole transaction, so fall
+    # back to per-package installs and let the pkg-config check below be the
+    # judge of what is actually missing.
+    echo "bulk install failed, retrying package by package"
+    for p in "${PKGS[@]}"; do
+      sudo apt-get install -y --no-install-recommends --allow-downgrades "$p" ||
+        echo "WARNING: could not install $p"
+    done
+  fi
+  # The cross build needs every one of these .pc files; fail loudly here
+  # instead of with a confusing meson error later.
+  for pc in glib-2.0 gudev-1.0 libudev libsystemd polkit-gobject-1 \
+            libqmi-glib libmbim-glib libprotobuf-c; do
+    [ -f "/usr/lib/aarch64-linux-gnu/pkgconfig/$pc.pc" ] || {
+      echo "missing arm64 $pc.pc after the package install"; exit 1; }
+  done
 
   # iio-sensor-proxy's meson asks for dependency('udev').  That .pc file is
   # shipped by the udev package in the arch-independent /usr/share/pkgconfig,
