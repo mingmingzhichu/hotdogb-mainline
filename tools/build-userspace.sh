@@ -143,7 +143,8 @@ EOF
     for rt in libglib2.0-0t64 libgio-2.0-0t64 libqrtr-glib0 libqmi-glib5 \
               libmbim-glib4 libprotobuf-c1 libgudev-1.0-0 \
               libpolkit-gobject-1-0 libselinux1 libsepol2 libpcre2-8-0 \
-              libffi8 libmount1 libblkid1 zlib1g liblzma5 libsystemd0; do
+              libffi8 libmount1 libblkid1 zlib1g liblzma5 libsystemd0 \
+              libudev1; do
       apt-get download "$rt:arm64" >/dev/null 2>&1 ||
         echo "note: no arm64 runtime package $rt (not needed)"
     done
@@ -212,18 +213,36 @@ EOF
   # "ld: cannot find -lqrtr-glib" forty seconds into the link.
   SYSLIB="$SYSROOT/usr/lib/aarch64-linux-gnu"
   echo "=== cross-link sanity ==="
+  LINK_MISSING=""
   for pc in glib-2.0 gio-unix-2.0 gudev-1.0 libudev libsystemd \
             polkit-gobject-1 qrtr-glib qmi-glib mbim-glib libprotobuf-c; do
     for l in $(PKG_CONFIG_LIBDIR="$SYSPC:$SYSPC_SHARE" \
                  pkg-config --libs-only-l "$pc" 2>/dev/null); do
       n=${l#-l}
+      # -e follows symlinks on purpose: a -dev package ships libfoo.so as a
+      # link to the SONAME that only the runtime package provides, so a
+      # dangling link must count as missing -- that is exactly the
+      # "cannot find -lfoo" the linker would report much later.
       if [ ! -e "$SYSLIB/lib$n.so" ] && [ ! -e "$SYSLIB/lib$n.a" ]; then
-        echo "  MISSING lib$n (required by $pc)"
-        echo "  -> the runtime package that ships lib$n.so was not unpacked"
-        exit 1
+        LINK_MISSING="$LINK_MISSING $n($pc)"
       fi
     done
   done
+  # Report every gap at once; failing on the first one costs a full CI round
+  # trip per missing library, and they are always discovered in a batch.
+  if [ -n "$LINK_MISSING" ]; then
+    echo "  sysroot cannot satisfy:$LINK_MISSING"
+    for e in $LINK_MISSING; do
+      n=${e%%(*}
+      if [ -L "$SYSLIB/lib$n.so" ]; then
+        echo "  lib$n.so is a dangling link to $(readlink "$SYSLIB/lib$n.so")"
+        echo "    -> the runtime package holding that SONAME was not unpacked"
+      else
+        echo "  lib$n.so does not exist at all"
+      fi
+    done
+    exit 1
+  fi
   echo "  every -l resolves inside the sysroot"
 
   # iio-sensor-proxy's meson asks for dependency('udev').  That .pc ships in
