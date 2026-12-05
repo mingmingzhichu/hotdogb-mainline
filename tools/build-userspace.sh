@@ -133,7 +133,8 @@ EOF
       libsepol-dev:arm64 libgudev-1.0-dev:arm64 libudev-dev:arm64 \
       libsystemd-dev:arm64 \
       libpolkit-gobject-1-dev:arm64 libqmi-glib-dev:arm64 \
-      libmbim-glib-dev:arm64 libprotobuf-c-dev:arm64 liblzma-dev:arm64
+      libqrtr-glib-dev:arm64 libmbim-glib-dev:arm64 \
+      libprotobuf-c-dev:arm64 liblzma-dev:arm64
     set -- ./*_arm64.deb
     [ -e "$1" ] || { echo "no arm64 .deb files were downloaded" >&2; exit 1; }
     for d in "$@"; do
@@ -177,9 +178,11 @@ EOF
   PKG_CONFIG_LIBDIR="$SYSPC:$SYSPC_SHARE" pkg-config --exists gio-unix-2.0 || {
     echo "gio-unix-2.0 is not usable from the sysroot"; exit 1; }
   for pc in glib-2.0 gudev-1.0 libudev libsystemd polkit-gobject-1 \
-            qmi-glib mbim-glib libprotobuf-c; do
+            qrtr-glib qmi-glib mbim-glib libprotobuf-c; do
+    # --print-errors matters: plain --exists fails completely silently, which
+    # turns a missing transitive dependency into an unexplained "not found".
     if ! err=$(PKG_CONFIG_LIBDIR="$SYSPC:$SYSPC_SHARE" \
-                 pkg-config --exists "$pc" 2>&1); then
+                 pkg-config --print-errors --exists "$pc" 2>&1); then
       echo "pkg-config cannot use $pc:"
       echo "  ${err:-no diagnostic}"
       echo "--- .pc files present in the sysroot ---"
