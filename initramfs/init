@@ -352,7 +352,12 @@ if [ -n "$UDC" ] && [ -n "$NETBOOT" ]; then
 		mount -t proc proc /newroot/proc 2>/dev/null
 		mount -t sysfs sysfs /newroot/sys 2>/dev/null
 		mount -t devtmpfs devtmpfs /newroot/dev 2>/dev/null
-		exec switch_root /newroot "$NB_INIT"
+		# The kernel console here is the physical UART (chosen/stdout-path),
+		# so an init that inherits our stdio would be unreachable over the
+		# USB cable.  Point it at the ACM gadget explicitly: without this,
+		# hotdogb.netboot.init=/bin/bash gives a root shell nobody can type
+		# into.
+		exec switch_root /newroot "$NB_INIT" </dev/ttyGS0 >/dev/ttyGS0 2>&1
 	else
 		say "netboot: usb0 never appeared"
 	fi
