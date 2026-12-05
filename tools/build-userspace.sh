@@ -15,11 +15,13 @@ set -euxo pipefail
 CROSS=${CROSS:-aarch64-linux-gnu-}
 WORK=${WORK:-/tmp/hotdogb-userspace}
 OUT=${OUT:-out}
-# The Ubuntu ports archive occasionally publishes only part of a source
-# package's security update; TUNA mirrors the ports tree more completely
-# and far faster, so default to it.  Override with
-# PORTS_MIRROR=http://ports.ubuntu.com/ubuntu-ports to use the official one.
-PORTS_MIRROR=${PORTS_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports}
+# Where the arm64 packages come from.  TUNA mirrors the ports tree more
+# completely than the official archive, but it is only reachable from
+# mainland China: a GitHub runner sits in AWS and cannot connect to it at
+# all, which silently leaves the arm64 index empty.  Default to the official
+# archive and let local builds override it.
+#   PORTS_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports
+PORTS_MIRROR=${PORTS_MIRROR:-http://ports.ubuntu.com/ubuntu-ports}
 # Resolve every path before the first cd/mkdir: the script later does
 # `cd "$WORK"`, and a relative $OUT or $0 would then point inside the build
 # tree instead of the staging tree / the checkout.
@@ -82,12 +84,21 @@ deb [arch=arm64] $PORTS_MIRROR $PORTS_SUITE-updates main universe
 deb [arch=arm64] $PORTS_MIRROR $PORTS_SUITE-security main universe
 EOF
   sudo dpkg --add-architecture arm64
-  sudo apt-get update || {
-    echo "apt update failed against $PORTS_MIRROR, retrying with ports.ubuntu.com"
+  sudo apt-get update
+  # apt-get update exits 0 even when a source times out or 404s -- it only
+  # writes a W: line -- so the exit status proves nothing.  The only reliable
+  # signal is whether the arm64 index actually landed; without it every
+  # package comes back as "has no installation candidate" much later.
+  if ! apt-cache show libc6:arm64 >/dev/null 2>&1; then
+    echo "no arm64 index from $PORTS_MIRROR, retrying with ports.ubuntu.com"
     sudo sed -i "s|$PORTS_MIRROR|http://ports.ubuntu.com/ubuntu-ports|" \
       /etc/apt/sources.list.d/arm64-ports.list
     sudo apt-get update
-  }
+    apt-cache show libc6:arm64 >/dev/null 2>&1 || {
+      echo "ERROR: no arm64 package index after retry, giving up" >&2
+      exit 1
+    }
+  fi
   # protobuf-c-compiler in noble depends on libprotobuf32/libprotoc32, the
   # pre-t64 package names; the t64 transition renamed them to
   # libprotobuf32t64/libprotoc32t64 with the same SONAMEs.  apt cannot build
