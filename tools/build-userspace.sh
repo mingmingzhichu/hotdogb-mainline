@@ -125,7 +125,7 @@ EOF
   # with "unmet dependencies", including git and patch.  A stub with no files
   # satisfies the graph without shadowing the host's own tools.
   mkstub() {
-    _n=$1; _v=$2; _ma=$3
+    _n=$1; _v=$2; _ma=$3; _pv=$4
     _d=/tmp/stub-$_n
     rm -rf "$_d"; mkdir -p "$_d/DEBIAN"
     {
@@ -133,6 +133,7 @@ EOF
       echo "Version: $_v"
       echo "Architecture: arm64"
       if [ -n "$_ma" ]; then echo "Multi-Arch: $_ma"; fi
+      if [ -n "$_pv" ]; then echo "Provides: $_pv"; fi
       echo "Maintainer: ci <ci@invalid>"
       echo "Section: misc"
       echo "Priority: optional"
@@ -151,6 +152,14 @@ EOF
   # arm64 binary and break meson.  It is needed only as a version constraint,
   # hence the stub.
   sudo dpkg --remove --force-depends libglib2.0-dev-bin:arm64 >/dev/null 2>&1 || true
+
+  # Every arm64 -dev package pulls in libc6-dev:arm64, and installing that for
+  # real would drop a second set of glibc headers over /usr/include and fight
+  # the host's own libc6-dev.  The cross toolchain already ships libc for
+  # aarch64 (libc6-dev-arm64-cross), so the dependency only has to look
+  # satisfied.
+  mkstub libc6-dev "$(dpkg-query -W -f='${Version}' libc6:arm64)" "" "libc-dev"
+
   (
     cd /tmp
     rm -f ./*glib2.0*.deb ./*-dev_*arm64.deb ./*girepository*.deb
@@ -176,6 +185,12 @@ EOF
     # back to per-package installs and let the pkg-config check below be the
     # judge of what is actually missing.
     echo "bulk install failed, retrying package by package"
+    echo "=== dpkg state of the cross chain ==="
+    dpkg -l 2>/dev/null |
+      grep -E "libglib2.0|libc6-dev|zlib1g-dev|pkgconf|^ii +python3 " |
+      awk '{print $1, $2, $3}' || true
+    echo "=== apt check ==="
+    sudo apt-get check 2>&1 | tail -20 || true
     for p in "${PKGS[@]}"; do
       sudo apt-get install -y --no-install-recommends --allow-downgrades "$p" ||
         echo "WARNING: could not install $p"
