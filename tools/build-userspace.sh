@@ -127,7 +127,7 @@ EOF
     cd /tmp
     rm -f ./*_arm64.deb
     apt-get download \
-      libglib2.0-dev:arm64 libglib2.0-0t64:arm64 libffi-dev:arm64 \
+      libglib2.0-dev:arm64 libffi-dev:arm64 \
       libmount-dev:arm64 libblkid-dev:arm64 libpcre2-dev:arm64 \
       libselinux1-dev:arm64 zlib1g-dev:arm64 libgirepository-2.0-0:arm64 \
       libsepol-dev:arm64 libgudev-1.0-dev:arm64 libudev-dev:arm64 \
@@ -135,6 +135,18 @@ EOF
       libpolkit-gobject-1-dev:arm64 libqmi-glib-dev:arm64 \
       libqrtr-glib-dev:arm64 libmbim-glib-dev:arm64 \
       libprotobuf-c-dev:arm64 liblzma-dev:arm64
+    # A -dev package carries only the headers and an unversioned .so symlink;
+    # the shared object it points at belongs to the matching runtime package.
+    # Without those the linker dies with "cannot find -lqrtr-glib" even though
+    # pkg-config finds the .pc file just fine.  Tolerate a missing name: the
+    # ones that matter are checked for real by the link below.
+    for rt in libglib2.0-0t64 libgio-2.0-0t64 libqrtr-glib0 libqmi-glib5 \
+              libmbim-glib4 libprotobuf-c1 libgudev-1.0-0 \
+              libpolkit-gobject-1-0 libselinux1 libsepol2 libpcre2-8-0 \
+              libffi8 libmount1 libblkid1 zlib1g liblzma5 libsystemd0; do
+      apt-get download "$rt:arm64" >/dev/null 2>&1 ||
+        echo "note: no arm64 runtime package $rt (not needed)"
+    done
     set -- ./*_arm64.deb
     [ -e "$1" ] || { echo "no arm64 .deb files were downloaded" >&2; exit 1; }
     for d in "$@"; do
@@ -192,6 +204,27 @@ EOF
     echo "  $pc ok ($(PKG_CONFIG_LIBDIR="$SYSPC:$SYSPC_SHARE" \
                         pkg-config --modversion "$pc"))"
   done
+
+  # pkg-config only proves the .pc graph is intact; it says nothing about the
+  # libraries themselves.  Resolve every -l that the build will emit and make
+  # sure a matching .so or .a exists in the sysroot now, so a missing runtime
+  # package fails here with its own name instead of as
+  # "ld: cannot find -lqrtr-glib" forty seconds into the link.
+  SYSLIB="$SYSROOT/usr/lib/aarch64-linux-gnu"
+  echo "=== cross-link sanity ==="
+  for pc in glib-2.0 gio-unix-2.0 gudev-1.0 libudev libsystemd \
+            polkit-gobject-1 qrtr-glib qmi-glib mbim-glib libprotobuf-c; do
+    for l in $(PKG_CONFIG_LIBDIR="$SYSPC:$SYSPC_SHARE" \
+                 pkg-config --libs-only-l "$pc" 2>/dev/null); do
+      n=${l#-l}
+      if [ ! -e "$SYSLIB/lib$n.so" ] && [ ! -e "$SYSLIB/lib$n.a" ]; then
+        echo "  MISSING lib$n (required by $pc)"
+        echo "  -> the runtime package that ships lib$n.so was not unpacked"
+        exit 1
+      fi
+    done
+  done
+  echo "  every -l resolves inside the sysroot"
 
   # iio-sensor-proxy's meson asks for dependency('udev').  That .pc ships in
   # the arch-independent /usr/share/pkgconfig with a native libdir; libudev-dev
