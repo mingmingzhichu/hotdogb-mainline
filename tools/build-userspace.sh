@@ -141,7 +141,9 @@ EOF
     } > "$_d/DEBIAN/control"
     sudo dpkg-deb -b "$_d" "/tmp/stub-$_n.deb" >/dev/null
     sudo dpkg -i --force-depends "/tmp/stub-$_n.deb" >/dev/null
-    rm -rf "$_d" "/tmp/stub-$_n.deb"
+    # dpkg-deb ran as root, so the artefact belongs to root: /tmp is sticky,
+    # an unprivileged rm cannot unlink it.
+    sudo rm -rf "$_d" "/tmp/stub-$_n.deb"
   }
 
   # The real libglib2.0-dev-bin is Multi-Arch: foreign, so installing its
