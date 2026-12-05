@@ -47,6 +47,11 @@ PKGS=(
   # makes apt reject the whole install transaction.
   protobuf-compiler
   meson ninja-build pkg-config
+  # Build-time helpers must be runnable on the runner itself, so this one is
+  # deliberately the native build, not :arm64.  glib-compile-resources and
+  # friends are x86_64 programs invoked during the cross build; the arm64
+  # copies belong to a sysroot that cannot execute them.
+  libglib2.0-dev
   libqmi-utils curl git patch xz-utils
 )
 # rmtfs and tqftpserv come from the Debian packages already installed by
@@ -157,10 +162,28 @@ EOF
   )
   # Point each .pc at the sysroot so pkg-config emits absolute paths inside it;
   # the host's /usr is never written to.
-  sudo find "$SYSROOT" -name '*.pc' -exec sed -i \
+  #
+  # The two -E rules after the prefix rewrite keep the *build-time tools* on
+  # the host.  Rewriting prefix drags ${bindir} along with it, so
+  # glib_compile_resources would become $SYSROOT/usr/bin/glib-compile-resources
+  # -- an arm64 binary on a machine that cannot execute it, and the path does
+  # not even exist because only the -dev half was unpacked.  meson refuses that
+  # outright ("glib_compile_resources contains erroneous value").  These tools
+  # are build machine tools and must stay at /usr/bin on the runner.  Assigning
+  # again later in the file wins, which is why this is an append-style edit.
+  sudo find "$SYSROOT" -name '*.pc' -exec sed -i -E \
       -e "s|^prefix=/usr|prefix=$SYSROOT/usr|" \
       -e "s|^libdir=/usr|libdir=$SYSROOT/usr|" \
-      -e "s|^includedir=/usr|includedir=$SYSROOT/usr|" {} +
+      -e "s|^includedir=/usr|includedir=$SYSROOT/usr|" \
+      -e 's|^([a-z_0-9]+)=\$\{bindir\}/|\1=/usr/bin/|' \
+      -e 's|^([a-z_0-9]+)=\$\{libdir\}/glib-2\.0/glib-compile-schemas|\1=/usr/bin/glib-compile-schemas|' \
+      {} +
+  # Those redirects are only correct if the tools actually exist on the runner.
+  for t in glib-compile-resources glib-compile-schemas glib-genmarshal \
+           glib-mkenums gdbus-codegen; do
+    command -v "$t" >/dev/null 2>&1 || {
+      echo "host build tool $t is missing (libglib2.0-dev)"; exit 1; }
+  done
   echo "arm64 sysroot ready at $SYSROOT"
   if ! sudo apt-get install -y --no-install-recommends --allow-downgrades \
          "${PKGS[@]}"; then
