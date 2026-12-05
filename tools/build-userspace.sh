@@ -165,12 +165,19 @@ EOF
     done
   fi
   # The cross build needs every one of these .pc files; fail loudly here
-  # instead of with a confusing meson error later.
+  # instead of with a confusing meson error later.  Note the QMI/MBIM modules
+  # ship as qmi-glib.pc / mbim-glib.pc -- the package is called
+  # libqmi-glib-dev but the pkg-config module is not.
   SYSPC="$SYSROOT/usr/lib/aarch64-linux-gnu/pkgconfig"
+  SYSPC_SHARE="$SYSROOT/usr/share/pkgconfig"
   for pc in glib-2.0 gudev-1.0 libudev libsystemd polkit-gobject-1 \
-            libqmi-glib libmbim-glib libprotobuf-c; do
-    [ -f "$SYSPC/$pc.pc" ] || {
-      echo "missing arm64 $pc.pc in the sysroot"; exit 1; }
+            qmi-glib mbim-glib libprotobuf-c; do
+    if [ ! -f "$SYSPC/$pc.pc" ] && [ ! -f "$SYSPC_SHARE/$pc.pc" ]; then
+      echo "missing arm64 $pc.pc in the sysroot"
+      echo "--- .pc files that are present ---"
+      find "$SYSROOT" -name '*.pc' | sed "s|$SYSROOT||" | sort | head -40
+      exit 1
+    fi
   done
 
   # iio-sensor-proxy's meson asks for dependency('udev').  That .pc ships in
