@@ -130,7 +130,8 @@ EOF
       libglib2.0-dev:arm64 libglib2.0-0t64:arm64 libffi-dev:arm64 \
       libmount-dev:arm64 libblkid-dev:arm64 libpcre2-dev:arm64 \
       libselinux1-dev:arm64 zlib1g-dev:arm64 libgirepository-2.0-0:arm64 \
-      libgudev-1.0-dev:arm64 libudev-dev:arm64 libsystemd-dev:arm64 \
+      libsepol-dev:arm64 libgudev-1.0-dev:arm64 libudev-dev:arm64 \
+      libsystemd-dev:arm64 \
       libpolkit-gobject-1-dev:arm64 libqmi-glib-dev:arm64 \
       libmbim-glib-dev:arm64 libprotobuf-c-dev:arm64 liblzma-dev:arm64
     set -- ./*_arm64.deb

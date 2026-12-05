@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mingmingzhichu <lihaoyu0717@outlook.com>
+Subject: [PATCH] arm64: dts: qcom: sm8150-oneplus-hotdogb: drop the
+ unsupported power-source
+
+pinctrl-msm has no case for PIN_CONFIG_POWER_SOURCE, so msm_config_reg()
+answers -ENOTSUPP, msm_config_group_set() aborts on the first parameter it
+cannot map, and the TLMM logs
+
+  sm8150-pinctrl 3100000.pinctrl: pin_config_group_set op failed for group 6
+
+for the panel reset pin at every boot.  The property was never acted on,
+so removing it changes no behaviour and silences the warning.
+
+---
+--- a/arch/arm64/boot/dts/qcom/sm8150-oneplus-hotdogb.dts
++++ b/arch/arm64/boot/dts/qcom/sm8150-oneplus-hotdogb.dts
+@@ -113,7 +113,6 @@
+ 		drive-strength = <2>;
+ 		bias-disable;
+ 		output-low;
+-		power-source = <1>;
+ 	};
+ 
+ 	panel_te_pin: panel-te-state {
+-- 
+2.47.3
