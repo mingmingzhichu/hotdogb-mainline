@@ -67,6 +67,7 @@ apt-get install -y --no-install-recommends \
 	openssh-server systemd-sysv \
 	phosh squeekboard gnome-console greetd zram-tools \
 	phosh-mobile-settings phosh-plugins phosh-mobile-tweaks \
+	gnome-control-center \
 	gnome-session-bin gnome-settings-daemon libglib2.0-bin \
 	mesa-utils libgl1-mesa-dri mesa-vulkan-drivers vulkan-tools \
 	libegl-mesa0 libgles2 libgbm1 \
@@ -262,6 +263,16 @@ cat > /etc/dconf/db/local.d/00-input-sources <<EOF
 [org/gnome/desktop/input-sources]
 sources=[("xkb", "us"), ("ibus", "libpinyin")]
 EOF
+
+# squeekboard is installed but phosh only spawns it while this key is true,
+# and the GNOME default is false because a desktop normally has a real
+# keyboard.  Without it the phone shows no on-screen keyboard at all when a
+# text field takes focus.
+cat > /etc/dconf/db/local.d/10-desktop <<EOF
+[org/gnome/desktop/a11y/applications]
+screen-keyboard-enabled=true
+EOF
+
 dconf update
 
 # The image is built against the upstream mirror (debootstrap is fastest
