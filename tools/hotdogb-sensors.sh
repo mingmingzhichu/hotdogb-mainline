@@ -62,31 +62,44 @@ mount_persist() {
 }
 
 populate_hexagonfs() {
-	mkdir -p "$HEXAGONFS/sensors/registry" "$HEXAGONFS/sensors/config" \
-		"$HEXAGONFS/acdb" "$HEXAGONFS/dsp"
-	src="$PERSIST_MNT/sensors/registry/registry"
-	if [ -d "$src" ] && [ -z "$(ls -A "$HEXAGONFS/sensors/registry" 2>/dev/null)" ]; then
-		cp -a "$src"/. "$HEXAGONFS/sensors/registry/"
+	# hexagonrpcd serves -R <root> by resolving the paths the DSP asks for
+	# against that root, and the DSP asks for Android paths:
+	#
+	#   /mnt/vendor/persist/sensors/registry/registry/*
+	#   /vendor/etc/sensors/config/*.json
+	#
+	# so the tree has to mirror them.  The flat <root>/sensors/registry
+	# layout this script used to build made every lookup fail with
+	#   Could not open /mnt/vendor/persist/sensors/registry/...: No such file
+	# and left the sensor list empty even though the registry was loaded.
+	mkdir -p "$HEXAGONFS/mnt/vendor/persist" "$HEXAGONFS/vendor/etc/sensors" \
+		"$HEXAGONFS/sys/devices" "$HEXAGONFS/acdb" "$HEXAGONFS/dsp"
+	reg="$HEXAGONFS/mnt/vendor/persist/sensors"
+	if [ -d "$PERSIST_MNT/sensors" ] && [ -z "$(ls -A "$reg" 2>/dev/null)" ]; then
+		mkdir -p "$reg"
+		cp -a "$PERSIST_MNT/sensors"/. "$reg/"
 	fi
 	# The registry only holds calibration; which sensors exist on the board
 	# comes from the vendor config, which lives in the super partition and
-	# cannot be mounted here.  Without it the registry is readable but every
-	# data-type lookup answers "not available" and iio-sensor-proxy exits.
+	# cannot be mounted here.  Without it every data-type lookup answers
+	# "not available" and iio-sensor-proxy exits with "No sensors".
 	conf=${SENSOR_CONFIG_DIR:-/usr/share/hotdogb/sensors}
-	if [ -d "$conf/config" ] && [ -z "$(ls -A "$HEXAGONFS/sensors/config" 2>/dev/null)" ]; then
-		cp -a "$conf/config"/. "$HEXAGONFS/sensors/config/"
+	if [ -d "$conf/config" ]; then
+		mkdir -p "$HEXAGONFS/vendor/etc/sensors/config"
+		cp -a "$conf/config"/. "$HEXAGONFS/vendor/etc/sensors/config/"
 	fi
-	if [ -f "$conf/sns_reg_config" ] && [ ! -e "$HEXAGONFS/sensors/sns_reg.conf" ]; then
-		cp -a "$conf/sns_reg_config" "$HEXAGONFS/sensors/sns_reg.conf"
+	if [ -f "$conf/sns_reg_config" ]; then
+		cp -a "$conf/sns_reg_config" "$HEXAGONFS/vendor/etc/sensors/sns_reg_config"
 	fi
-	if [ ! -e "$HEXAGONFS/socinfo" ] && [ -d /sys/devices/soc0 ]; then
-		ln -s /sys/devices/soc0 "$HEXAGONFS/socinfo"
+	if [ ! -e "$HEXAGONFS/sys/devices/soc0" ] && [ -d /sys/devices/soc0 ]; then
+		ln -s /sys/devices/soc0 "$HEXAGONFS/sys/devices/soc0"
 	fi
-	# The registry is copied from persist, where it is root-only; the DSP asks
-	# hexagonrpcd for those calibration files and gets EACCES if they are not
-	# readable by the user the daemon runs as.
-	chmod -R a+rX "$HEXAGONFS" 2>/dev/null || true
-	say "registry: $(ls "$HEXAGONFS/sensors/registry" 2>/dev/null | wc -l) files"
+	# The registry comes from persist, where it is root-only, and the DSP
+	# writes sns_reg_version when it migrates the registry: it needs read
+	# access and one writable file, which is why this is not a+rX only.
+	chmod -R a+rwX "$HEXAGONFS" 2>/dev/null || true
+	say "registry: $(find "$reg/registry" -type f 2>/dev/null | wc -l) files," \
+		"config: $(ls "$HEXAGONFS/vendor/etc/sensors/config" 2>/dev/null | wc -l) files"
 }
 
 wait_for_fastrpc() {
