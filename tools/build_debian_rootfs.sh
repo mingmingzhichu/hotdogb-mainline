@@ -94,6 +94,27 @@ useradd -m -s /bin/bash \
 	-G sudo,video,render,audio,input,netdev,plugdev mmzc
 echo "mmzc:0717" | chpasswd
 
+# The kernel is built with CONFIG_CFG80211_REQUIRE_SIGNED_REGDB, so cfg80211
+# only accepts a regulatory.db signed by the keys compiled into the kernel
+# tree.  The Debian alternatives point at a copy signed with Debian keys,
+# verification
+# fails ("loaded regulatory.db is malformed or signature is missing"), the
+# domain stays country 00, and in country 00 every 5 GHz channel is marked
+# PASSIVE-SCAN: the card may listen but not transmit, so association can
+# never complete no matter the password or signal.  wireless-regdb ships both
+# variants; select the upstream-signed pair.
+for f in regulatory.db regulatory.db.p7s; do
+	if [ -e "/lib/firmware/$f-upstream" ]; then
+		ln -sf "/lib/firmware/$f-upstream" "/lib/firmware/$f"
+	fi
+done
+# Even with a valid database the default stays country 00, where 5 GHz is
+# passive-only.  Seed the domain at module load so an interface can transmit
+# on 5 GHz without anyone having to run "iw reg set" by hand.
+mkdir -p /etc/modprobe.d
+printf "options cfg80211 ieee80211_regdom=CN\n" \
+	> /etc/modprobe.d/cfg80211-regdom.conf
+
 mkdir -p /etc/systemd/network
 cat > /etc/systemd/network/10-usb0.network <<EOF
 [Match]
