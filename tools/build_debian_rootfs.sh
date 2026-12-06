@@ -65,7 +65,7 @@ apt-get update
 # neither see nor configure.
 apt-get install -y --no-install-recommends \
 	openssh-server systemd-sysv \
-	phosh squeekboard gnome-console greetd zram-tools \
+	phosh phosh-osk-stub squeekboard gnome-console greetd zram-tools \
 	phosh-mobile-settings phosh-plugins phosh-mobile-tweaks \
 	gnome-control-center \
 	gnome-session-bin gnome-settings-daemon libglib2.0-bin \
@@ -76,6 +76,7 @@ apt-get install -y --no-install-recommends \
 	iio-sensor-proxy libprotobuf-c1 \
 	modemmanager gnss-share libqmi-utils geoclue-2.0 \
 	locales fonts-noto-cjk fonts-noto-color-emoji \
+	hunspell-en-us \
 	ibus ibus-libpinyin ibus-gtk3 ibus-gtk4 \
 	sudo dconf-cli \
 	ca-certificates \
@@ -194,16 +195,31 @@ cat > /etc/systemd/system/greetd.service.d/10-retry.conf <<EOF
 Restart=always
 RestartSec=3
 EOF
-# phosh does not spawn the keyboard itself: it toggles sm.puri.OSK0 over the
-# session bus and lets D-Bus activate the provider.  Debian ships squeekboard
-# without any dbus service file, so the activation fails with
-#   Unable to toggle OSK: The name sm.puri.OSK0 was not provided by any
-#   .service files
-# and the phone has no on-screen keyboard at all, whatever a11y settings say.
+# phosh finds the keyboard through sm.puri.OSK0: the name on the session bus
+# plus the sm.puri.OSK0.desktop entry, both managed by the Phosh-OSK
+# alternatives group.  trixie ships two providers, and the Debian/Mobian
+# default is phosh-osk-stub (Stevia): readable key sizes, a symbols layer, an
+# emoji layout, a terminal layout and word completion.  squeekboard stays
+# installed so update-alternatives can still switch back.
+OSK_DESKTOP=/usr/share/applications/sm.puri.OSK0.desktop
+[ -x /usr/bin/phosh-osk-stub ] || {
+	echo "phosh-osk-stub missing: the OSK would fall back to squeekboard" >&2
+	exit 1; }
+OSK_ALT=$(update-alternatives --query Phosh-OSK 2>/dev/null \
+	| sed -n "s/^Alternative: //p" | grep -i OskStub | head -n 1)
+if [ -n "$OSK_ALT" ]; then
+	update-alternatives --set Phosh-OSK "$OSK_ALT"
+else
+	# No alternatives group: point the desktop entry at the stub by hand.
+	rm -f "$OSK_DESKTOP"
+	ln -s /usr/share/phosh-osk-stub/mobi.phosh.OskStub.desktop "$OSK_DESKTOP"
+fi
+# D-Bus activation must name the same provider, otherwise the first toggle
+# spawns squeekboard behind the alternatives choice.
 cat > /usr/share/dbus-1/services/sm.puri.OSK0.service <<EOF
 [D-BUS Service]
 Name=sm.puri.OSK0
-Exec=/usr/bin/squeekboard
+Exec=/usr/bin/phosh-osk-stub
 EOF
 chmod 644 /usr/share/dbus-1/services/sm.puri.OSK0.service
 # The Debian preset already enables NetworkManager, but the image must not
@@ -256,12 +272,17 @@ printf 'LANG=%s\n' "$ROOTFS_LANG" > /etc/locale.conf
 update-locale LANG="$ROOTFS_LANG"
 
 # PAM reads /etc/environment for every session, including the one greetd
-# starts, so the IM variables reach Phosh without a shell profile.
+# starts, so LANG reaches Phosh without a shell profile.
+#
+# GTK_IM_MODULE must NOT be exported here.  A GTK application with an explicit
+# IM module bypasses wayland text-input-v3, so phoc never learns that a text
+# field took focus and the on-screen keyboard refuses to unfold - which is
+# exactly the "type into the box and nothing happens" symptom.  phosh-osk-stub
+# documents the empty module as the requirement for automatic fold/unfold.
+# ibus stays installed and auto-started; a hardware keyboard user can still get
+# pinyin by launching the app as: GTK_IM_MODULE=ibus <app>
 cat > /etc/environment <<EOF
 LANG=$ROOTFS_LANG
-GTK_IM_MODULE=ibus
-QT_IM_MODULE=ibus
-XMODIFIERS=@im=ibus
 EOF
 
 # IBus has to be started by the session.  squeekboard commits text
