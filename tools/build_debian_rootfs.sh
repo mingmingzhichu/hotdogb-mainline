@@ -415,6 +415,23 @@ if [ -d "$LOCAL_FIRMWARE" ]; then
 		[ -f "$USERSPACE_TOOLS/bin/iio-sensor-proxy" ] && \
 			install -m 0755 "$USERSPACE_TOOLS/bin/iio-sensor-proxy" \
 				"$ROOT/usr/bin/iio-sensor-proxy"
+		# The Debian unit runs /usr/libexec/iio-sensor-proxy, which is the
+		# stock build without libssc.  Putting the cross-built one only in
+		# /usr/bin leaves the service running a binary that cannot see the
+		# SSC at all, so shadow the packaged copy as well.
+		if [ -f "$USERSPACE_TOOLS/bin/iio-sensor-proxy" ]; then
+			install -d "$ROOT/usr/libexec"
+			install -m 0755 "$USERSPACE_TOOLS/bin/iio-sensor-proxy" \
+				"$ROOT/usr/libexec/iio-sensor-proxy"
+		fi
+		# And the unit hardens the service with an address-family allowlist
+		# that predates libssc: without AF_QIPCRTR the daemon reports
+		# "QRTR bus unavailable" and exits before touching the SLPI.
+		install -d "$ROOT/etc/systemd/system/iio-sensor-proxy.service.d"
+		cat > "$ROOT/etc/systemd/system/iio-sensor-proxy.service.d/10-ssc.conf" <<'EOF'
+[Service]
+RestrictAddressFamilies=AF_UNIX AF_LOCAL AF_NETLINK AF_QIPCRTR
+EOF
 		[ -d "$USERSPACE_TOOLS/units" ] && \
 			cp -a "$USERSPACE_TOOLS/units"/. "$ROOT/usr/lib/udev/rules.d/"
 		ldconfig -r "$ROOT" 2>/dev/null || true
@@ -431,6 +448,15 @@ if [ -d "$LOCAL_FIRMWARE" ]; then
 		"$ROOT/usr/local/sbin/hotdogb-sensors.sh"
 	install -m 0644 "$SCRIPT_DIR/hotdogb-sensors.service" \
 		"$ROOT/etc/systemd/system/hotdogb-sensors.service"
+	# The SLPI sensor PD asks the host, over FastRPC, for its board config
+	# (/vendor/etc/sensors/config/*.json plus the registry load list).  Those
+	# files sit in the super partition, which mainline cannot mount, so they
+	# ship here and hotdogb-sensors.sh copies them into the FastRPC tree.
+	install -d "$ROOT/usr/share/hotdogb/sensors"
+	cp -a "$SCRIPT_DIR/../firmware/vendor-sensors/config" \
+		"$ROOT/usr/share/hotdogb/sensors/"
+	install -m 0644 "$SCRIPT_DIR/../firmware/vendor-sensors/sns_reg_config" \
+		"$ROOT/usr/share/hotdogb/sensors/sns_reg_config"
 	# ath10k_snoc talks to the WLAN firmware through the QMI service that SLPI
 	# provides and pd-mapper advertises.  Loading it at boot, before that chain
 	# exists, panics the kernel at probe time, so keep udev from autoloading it;

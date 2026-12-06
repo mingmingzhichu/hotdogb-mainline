@@ -68,6 +68,17 @@ populate_hexagonfs() {
 	if [ -d "$src" ] && [ -z "$(ls -A "$HEXAGONFS/sensors/registry" 2>/dev/null)" ]; then
 		cp -a "$src"/. "$HEXAGONFS/sensors/registry/"
 	fi
+	# The registry only holds calibration; which sensors exist on the board
+	# comes from the vendor config, which lives in the super partition and
+	# cannot be mounted here.  Without it the registry is readable but every
+	# data-type lookup answers "not available" and iio-sensor-proxy exits.
+	conf=${SENSOR_CONFIG_DIR:-/usr/share/hotdogb/sensors}
+	if [ -d "$conf/config" ] && [ -z "$(ls -A "$HEXAGONFS/sensors/config" 2>/dev/null)" ]; then
+		cp -a "$conf/config"/. "$HEXAGONFS/sensors/config/"
+	fi
+	if [ -f "$conf/sns_reg_config" ] && [ ! -e "$HEXAGONFS/sensors/sns_reg.conf" ]; then
+		cp -a "$conf/sns_reg_config" "$HEXAGONFS/sensors/sns_reg.conf"
+	fi
 	if [ ! -e "$HEXAGONFS/socinfo" ] && [ -d /sys/devices/soc0 ]; then
 		ln -s /sys/devices/soc0 "$HEXAGONFS/socinfo"
 	fi
