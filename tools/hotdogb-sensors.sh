@@ -155,7 +155,7 @@ do_status() {
 	echo "fastrpc: $(ls "$FASTRPC" 2>/dev/null || echo missing)"
 	printf 'hexagonrpcd: '
 	pgrep -x hexagonrpcd >/dev/null && echo running || echo stopped
-	echo "registry: $(ls "$HEXAGONFS/sensors/registry" 2>/dev/null | wc -l) files"
+	echo "registry: $(find "$HEXAGONFS/mnt/vendor/persist/sensors/registry" -type f 2>/dev/null | wc -l) files"
 	printf 'iio-sensor-proxy: '
 	systemctl is-active iio-sensor-proxy 2>/dev/null || true
 	gdbus call --system -d net.hadess.SensorProxy \
