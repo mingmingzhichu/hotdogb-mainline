@@ -90,6 +90,13 @@ populate_hexagonfs() {
 	fi
 	if [ -f "$conf/sns_reg_config" ]; then
 		cp -a "$conf/sns_reg_config" "$HEXAGONFS/vendor/etc/sensors/sns_reg_config"
+		# The PD also reads the registry load list from inside the registry
+		# directory, and that is the one it actually needs at attach time:
+		# without it the log shows
+		#   Could not open /mnt/vendor/persist/sensors/registry/sns_reg_config
+		# and every data-type lookup answers "not available".
+		mkdir -p "$reg/registry"
+		cp -a "$conf/sns_reg_config" "$reg/registry/sns_reg_config"
 	fi
 	if [ ! -e "$HEXAGONFS/sys/devices/soc0" ] && [ -d /sys/devices/soc0 ]; then
 		ln -s /sys/devices/soc0 "$HEXAGONFS/sys/devices/soc0"
