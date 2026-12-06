@@ -57,6 +57,12 @@ apt-get update
 # libprotobuf-c1 is a runtime dependency of the cross-built libssc: nothing
 # else in the image pulls it in, and without it iio-sensor-proxy exits
 # immediately with "libprotobuf-c.so.1: cannot open shared object file".
+#
+# network-manager is here for the desktop, not for the boot: the phosh Wi-Fi
+# panel and its top-bar toggle talk to NetworkManager over libnm, and NM is
+# only a Recommends of phosh.  With --no-install-recommends the image used to
+# ship firmware-atheros, wpa_supplicant and a working wlan0 that phosh could
+# neither see nor configure.
 apt-get install -y --no-install-recommends \
 	openssh-server systemd-sysv \
 	phosh squeekboard gnome-console greetd zram-tools \
@@ -64,7 +70,7 @@ apt-get install -y --no-install-recommends \
 	gnome-session-bin gnome-settings-daemon libglib2.0-bin \
 	mesa-utils libgl1-mesa-dri mesa-vulkan-drivers vulkan-tools \
 	libegl-mesa0 libgles2 libgbm1 \
-	wpasupplicant iw wireless-regdb firmware-atheros \
+	wpasupplicant iw wireless-regdb firmware-atheros network-manager \
 	alsa-ucm-conf alsa-utils \
 	iio-sensor-proxy libprotobuf-c1 \
 	modemmanager gnss-share libqmi-utils geoclue-2.0 \
@@ -98,6 +104,17 @@ Driver=u_ether
 Address=172.16.42.1/24
 EOF
 
+# usb0 carries the NBD rootfs.  NetworkManager adopts every ethernet device
+# it finds, and once it owns usb0 it renumbers it away from 172.16.42.1/24:
+# the root filesystem disappears mid-boot and the board hangs with nothing on
+# screen.  Keep usb0 unmanaged so systemd-networkd, which owns the unit above,
+# stays the only thing configuring it.  wlan0 is left managed on purpose.
+mkdir -p /etc/NetworkManager/conf.d
+cat > /etc/NetworkManager/conf.d/99-hotdogb-usb0.conf <<EOF
+[keyfile]
+unmanaged-devices=interface-name:usb0
+EOF
+
 mkdir -p /etc/ssh/sshd_config.d
 printf "PermitRootLogin yes\nPasswordAuthentication yes\n" \
 	> /etc/ssh/sshd_config.d/00-hotdogb.conf
@@ -115,6 +132,7 @@ devtmpfs   /dev   devtmpfs mode=0755,nosuid 0 0
 EOF
 
 chmod 644 /etc/systemd/network/10-usb0.network \
+	/etc/NetworkManager/conf.d/99-hotdogb-usb0.conf \
 	/etc/ssh/sshd_config.d/00-hotdogb.conf /etc/fstab /etc/hostname
 
 # The device kernel has no binfmt_misc; mask the units instead of leaving
@@ -142,6 +160,12 @@ command = "phosh-session"
 user = "mmzc"
 EOF
 systemctl enable greetd
+# The Debian preset already enables NetworkManager, but the image must not
+# depend on that: without the daemon running, phosh has no Wi-Fi at all.
+command -v NetworkManager >/dev/null || {
+	echo "NetworkManager binary missing; phosh would have no Wi-Fi" >&2
+	exit 1; }
+systemctl enable NetworkManager 2>/dev/null || true
 systemctl enable zramswap 2>/dev/null || true
 systemctl set-default graphical.target
 

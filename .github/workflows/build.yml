@@ -261,6 +261,8 @@ jobs:
           # method.
           for f in usr/bin/phosh-mobile-settings usr/bin/squeekboard \
                    usr/bin/ibus-daemon usr/bin/gsettings \
+                   usr/sbin/NetworkManager usr/bin/nmcli \
+                   etc/NetworkManager/conf.d/99-hotdogb-usb0.conf \
                    usr/lib/firmware/ath10k/WCN3990/hw1.0/board-2.bin \
                    usr/lib/firmware/ath10k/WCN3990/hw1.0/firmware-5.bin \
                    usr/lib/firmware/ath10k/WCN3990/hw1.0/wlanmdsp.mbn \
