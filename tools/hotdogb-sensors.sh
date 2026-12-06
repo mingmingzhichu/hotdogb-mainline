@@ -101,6 +101,12 @@ populate_hexagonfs() {
 	if [ ! -e "$HEXAGONFS/sys/devices/soc0" ] && [ -d /sys/devices/soc0 ]; then
 		ln -s /sys/devices/soc0 "$HEXAGONFS/sys/devices/soc0"
 	fi
+	# The PD is not consistent about the prefix: some opens use
+	# /mnt/vendor/persist/sensors/... and others plain /persist/sensors/...
+	# (both observed in the same run), so serve the same tree under both.
+	if [ ! -e "$HEXAGONFS/persist" ]; then
+		ln -s mnt/vendor/persist "$HEXAGONFS/persist"
+	fi
 	# The registry comes from persist, where it is root-only, and the DSP
 	# writes sns_reg_version when it migrates the registry: it needs read
 	# access and one writable file, which is why this is not a+rX only.
@@ -126,6 +132,10 @@ start_rpcd() {
 		say "hexagonrpcd already running"
 		return 0
 	fi
+	# Truncate first: the log survives reboots (it lives on the rootfs), and a
+	# stale "Could not open ..." line from an earlier attempt is impossible to
+	# tell apart from a current one when diagnosing the registry layout.
+	: > /var/log/hexagonrpcd.log
 	setsid /usr/local/sbin/hexagonrpcd -f "$FASTRPC" -d "$DSP" -s \
 		-R "$HEXAGONFS" >/var/log/hexagonrpcd.log 2>&1 </dev/null &
 	echo $! > "$RPC_PIDFILE"

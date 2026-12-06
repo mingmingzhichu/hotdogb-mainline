@@ -182,6 +182,18 @@ command = "phosh-session"
 user = "mmzc"
 EOF
 systemctl enable greetd
+# phoc's first start after boot regularly loses a race with the display
+# controller: it exits without a message, greetd logs
+#   check_children: greeter exited without creating a session
+# and nothing brings the session back, so the phone sits on a black screen
+# while the system itself is fine.  A manual "systemctl restart greetd"
+# always fixes it, so retry automatically instead.
+mkdir -p /etc/systemd/system/greetd.service.d
+cat > /etc/systemd/system/greetd.service.d/10-retry.conf <<'EOF'
+[Service]
+Restart=always
+RestartSec=3
+EOF
 # The Debian preset already enables NetworkManager, but the image must not
 # depend on that: without the daemon running, phosh has no Wi-Fi at all.
 command -v NetworkManager >/dev/null || {
