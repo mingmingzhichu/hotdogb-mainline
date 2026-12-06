@@ -317,6 +317,25 @@ if [ -n "$UDC" ] && [ -n "$NETBOOT" ]; then
 		say "netboot: usb0 up"
 
 		n=0
+		# XBL arms qcom_wdt with a 30 s timeout and nothing in the initramfs
+		# pets it.  A host that is slow to answer, or one whose USB link has
+		# not been configured yet, therefore reboots the handset about 30 s
+		# into the wait -- the screen freezes and the board reappears in
+		# fastboot with nothing logged, which looks like a kernel crash but
+		# is only the watchdog.  Feed it while we retry.  The subshell holds
+		# the fd itself, so killing it closes the device and disarms the
+		# watchdog again (CONFIG_WATCHDOG_NOWAYOUT is off).
+		if [ -w /dev/watchdog ]; then
+			(
+				exec 9>/dev/watchdog || exit 0
+				while :; do
+					printf 1 >&9 || exit 0
+					sleep 5
+				done
+			) &
+			WDPID=$!
+			say "netboot: watchdog fed by pid $WDPID"
+		fi
 		while :; do
 			nbd-client -b 4096 -t 0 "$NB_HOST" "$NB_PORT" "$NB_DEV" \
 				>/tmp/nbd.log 2>&1 || {
@@ -349,6 +368,13 @@ if [ -n "$UDC" ] && [ -n "$NETBOOT" ]; then
 		done
 
 		say "netboot: mounted $target, switching root"
+		# Release the watchdog before the handover.  Whatever starts next has
+		# to open it for itself, and it cannot while this fd is still held.
+		if [ -n "${WDPID:-}" ]; then
+			kill "$WDPID" 2>/dev/null
+			wait "$WDPID" 2>/dev/null
+			say "netboot: watchdog released"
+		fi
 		mount -t proc proc /newroot/proc 2>/dev/null
 		mount -t sysfs sysfs /newroot/sys 2>/dev/null
 		mount -t devtmpfs devtmpfs /newroot/dev 2>/dev/null
@@ -380,7 +406,19 @@ fi
 	done
 ) &
 
-# PID 1 must never exit.
+# PID 1 must never exit.  Keep the watchdog fed while we sit here as well: if
+# netboot never reached switch_root, rebooting every 30 s destroys the only
+# evidence of what went wrong -- this shell, and whatever the console managed
+# to print before the reset.
+if [ -w /dev/watchdog ] && [ -z "${WDPID:-}" ]; then
+	(
+		exec 9>/dev/watchdog || exit 0
+		while :; do
+			printf 1 >&9 || exit 0
+			sleep 5
+		done
+	) &
+fi
 while :; do
 	sleep 3600
 done
