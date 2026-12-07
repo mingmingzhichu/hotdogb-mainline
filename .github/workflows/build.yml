@@ -365,12 +365,14 @@ jobs:
             --kernel out/Image.patched \
             --ramdisk out/initramfs.cpio.gz \
             --dtb out/sm8150-oneplus-hotdogb.dtb \
+            --pagesize 0x200000 \
             --cmdline "$CMDS" \
             --output out/boot-hotdogb.img
           python3 tools/mkbootimg_v2.py \
             --kernel out/Image.patched \
             --ramdisk out/initramfs.cpio.gz \
             --dtb out/sm8150-oneplus-hotdogb.dtb \
+            --pagesize 0x200000 \
             --cmdline "$CMDS hotdogb.netboot=1 hotdogb.netboot.host=172.16.42.2" \
             --output out/boot-hotdogb-netboot.img
           find out -maxdepth 1 -type f ! -name SHA256SUMS -print0 |

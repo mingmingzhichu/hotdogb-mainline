@@ -26,7 +26,7 @@ def main():
     ap.add_argument("--second_offset", type=lambda x: int(x, 0), default=0x00f00000)
     ap.add_argument("--tags_offset", type=lambda x: int(x, 0), default=0x100)
     ap.add_argument("--dtb_offset", type=lambda x: int(x, 0), default=0x01f00000)
-    ap.add_argument("--pagesize", type=int, default=4096)
+    ap.add_argument("--pagesize", type=lambda x: int(x, 0), default=4096)
     ap.add_argument("--name", default="")
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
