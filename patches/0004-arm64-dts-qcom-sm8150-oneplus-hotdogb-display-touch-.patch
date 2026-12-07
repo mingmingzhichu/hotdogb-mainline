@@ -163,7 +163,7 @@ index 3d3cf66..7e0c501 100755
 + * Touchscreen: Synaptics S3706 (RMI4) on QUPv3 SE17.
 + *
 + * Stock wiring (from the vendor dtbo fragment targeting qupv3_se17_i2c):
-+ *   reg 0x20, IRQ gpio122 (level low), reset gpio54, 1.8V load-switch
++ *   reg 0x20, IRQ gpio122 (level low), reset gpio80, 1.8V load-switch
 + *   enable gpio119, analogue supply PM8150 L17 (3.0V).
 + */
 +/ {
@@ -201,7 +201,7 @@ index 3d3cf66..7e0c501 100755
 +		vdd-supply = <&vreg_l17a_3p0>;
 +		vio-supply = <&tp_1v8>;
 +
-+		reset-gpios = <&tlmm 54 GPIO_ACTIVE_LOW>;
++		reset-gpios = <&tlmm 80 GPIO_ACTIVE_LOW>;
 +
 +		syna,reset-delay-ms = <200>;
 +		syna,startup-delay-ms = <100>;
@@ -231,16 +231,16 @@ index 3d3cf66..7e0c501 100755
 +	tp_irq_pin: tp-irq-state {
 +		pins = "gpio122";
 +		function = "gpio";
-+		drive-strength = <2>;
-+		bias-pull-up;
++		drive-strength = <8>;
++		bias-disable;
++		input-enable;
 +	};
 +
 +	tp_reset_pin: tp-reset-state {
-+		pins = "gpio54";
++		pins = "gpio80";
 +		function = "gpio";
-+		drive-strength = <2>;
-+		bias-disable;
-+		output-high;
++		drive-strength = <8>;
++		bias-pull-up;
 +	};
 +};
 +
