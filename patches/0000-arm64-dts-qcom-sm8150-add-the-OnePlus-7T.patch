@@ -637,14 +637,14 @@ index 0000000..22a0d10
 +
 +	tp_rst_active: tp-rst-active {
 +		mux {
-+			pins = "gpio80";
++			pins = "gpio54";
 +			function = "gpio";
 +		};
 +
 +		config {
-+			pins = "gpio80";
++			pins = "gpio54";
 +			drive-strength = <0x08>;
-+			bias-pull-up;
++			bias-disable;
 +		};
 +	};
 +
