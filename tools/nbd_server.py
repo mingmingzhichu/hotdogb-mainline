@@ -166,11 +166,17 @@ def main():
 
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    # NBD is request/response with tiny headers.  With Nagle on, every reply
+    # waits for the peer's delayed ACK (up to 40 ms), and a rootfs mount issues
+    # thousands of 4 KiB reads - the transfer then takes minutes and the
+    # handset's 30 s watchdog fires before systemd has even started.
+    listener.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     listener.bind((args.bind, args.port))
     listener.listen(1)
 
     while True:
         conn, peer = listener.accept()
+        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         log("connection from %s:%d" % peer)
         with open(args.image, mode) as image:
             try:

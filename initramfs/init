@@ -316,6 +316,25 @@ if [ -n "$UDC" ] && [ -n "$NETBOOT" ]; then
 		ip link set usb0 up
 		say "netboot: usb0 up"
 
+		# The device side is a static address, so Windows lands on the link
+		# with an APIPA 169.254.x.x one and has to be moved onto 172.16.42.0/24
+		# by hand - which needs an elevated netsh/New-NetIPAddress and has to
+		# be redone every time the gadget re-enumerates.  Serve DHCP instead
+		# so the host configures itself; the range starts at .2 because that is
+		# the address the NBD client is told to dial (hotdogb.netboot.host).
+		if command -v udhcpd >/dev/null 2>&1; then
+			printf '%s\n' \
+				"start 172.16.42.2" \
+				"end 172.16.42.4" \
+				"interface usb0" \
+				"lease_file /tmp/udhcpd.leases" \
+				"option subnet 255.255.255.0" \
+				"option router 172.16.42.1" \
+				> /tmp/udhcpd.conf
+			udhcpd -f /tmp/udhcpd.conf >/tmp/udhcpd.log 2>&1 &
+			say "netboot: dhcp on usb0, host gets 172.16.42.2"
+		fi
+
 		n=0
 		# XBL arms qcom_wdt with a 30 s timeout and nothing in the initramfs
 		# pets it.  A host that is slow to answer, or one whose USB link has
@@ -375,14 +394,20 @@ if [ -n "$UDC" ] && [ -n "$NETBOOT" ]; then
 			wait "$WDPID" 2>/dev/null
 			say "netboot: watchdog released"
 		fi
-		mount -t proc proc /newroot/proc 2>/dev/null
-		mount -t sysfs sysfs /newroot/sys 2>/dev/null
-		mount -t devtmpfs devtmpfs /newroot/dev 2>/dev/null
 		# The kernel console here is the physical UART (chosen/stdout-path),
 		# so an init that inherits our stdio would be unreachable over the
 		# USB cable.  Point it at the ACM gadget explicitly: without this,
 		# hotdogb.netboot.init=/bin/bash gives a root shell nobody can type
 		# into.
+		#
+		# "mount --move /newroot /" looked like a safer handover, but it
+		# returns EBUSY here once proc/sys/dev are already mounted inside
+		# /newroot, and the shell then falls through with the root mounted and
+		# nothing running.  switch_root is what the shipped image has always
+		# used, so keep it.
+		mount -t proc proc /newroot/proc 2>/dev/null
+		mount -t sysfs sysfs /newroot/sys 2>/dev/null
+		mount -t devtmpfs devtmpfs /newroot/dev 2>/dev/null
 		exec switch_root /newroot "$NB_INIT" </dev/ttyGS0 >/dev/ttyGS0 2>&1
 	else
 		say "netboot: usb0 never appeared"
@@ -400,10 +425,19 @@ fi
 		n=$((n + 1))
 	done
 	say "console tty after ${n}s"
-	while :; do
-		/bin/con
-		sleep 1
-	done
+	# /bin/con is a prebuilt helper that is not in this repository, so a local
+	# initramfs build has no copy of it.  Without the guard the loop below
+	# prints "sh: /bin/con: not found" once a second for as long as the board
+	# is up, and that flood is all the serial console ever shows: any real
+	# message is buried in it.
+	if [ -x /bin/con ]; then
+		while :; do
+			/bin/con
+			sleep 1
+		done
+	else
+		say "no /bin/con in this initramfs, console left to the shell"
+	fi
 ) &
 
 # PID 1 must never exit.  Keep the watchdog fed while we sit here as well: if
